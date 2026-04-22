@@ -120,6 +120,46 @@ class OllamaClient:
             raise OllamaError(f"Ollama chat returned non-string content: {content!r}")
         return content
 
+    async def chat_json(
+        self,
+        *,
+        system: str,
+        history: list[tuple[str, str]],
+        user: str,
+    ) -> dict[str, Any]:
+        """Chat with forced JSON output.  Raises :class:`OllamaError` on failure."""
+        messages = [{"role": "system", "content": system}]
+        for role, content in history:
+            if role not in {"user", "assistant"} or not content:
+                continue
+            messages.append({"role": role, "content": content})
+        messages.append({"role": "user", "content": user})
+        payload = {
+            "model": self.model,
+            "messages": messages,
+            "stream": False,
+            "format": "json",
+            "options": {"temperature": 0.0},
+        }
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout_s) as client:
+                resp = await client.post(f"{self.base_url}/api/chat", json=payload)
+                resp.raise_for_status()
+                body = resp.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise OllamaError(f"Ollama chat_json request failed: {exc}") from exc
+        message = body.get("message") or {}
+        content = message.get("content", "")
+        if not isinstance(content, str) or not content.strip():
+            raise OllamaError(f"Ollama chat_json empty content: {content!r}")
+        try:
+            data = json.loads(content)
+        except json.JSONDecodeError as exc:
+            raise OllamaError(f"Ollama chat_json non-JSON content: {content!r}") from exc
+        if not isinstance(data, dict):
+            raise OllamaError(f"Ollama chat_json did not return an object: {data!r}")
+        return data
+
     async def health(self) -> bool:
         try:
             async with httpx.AsyncClient(timeout=2.0) as client:

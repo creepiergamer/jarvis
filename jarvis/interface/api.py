@@ -21,6 +21,12 @@ class UtteranceIn(BaseModel):
     confirmed: bool = False
 
 
+class AgentTurnIn(BaseModel):
+    text: str = Field(..., min_length=1)
+    conversation_id: str | None = None
+    user_name: str | None = None
+
+
 class ConfirmIn(BaseModel):
     confirmed: bool = True
 
@@ -69,6 +75,63 @@ def create_app(app_state: JarvisApp | None = None) -> FastAPI:
             "task": result.task.model_dump(mode="json") if result.task else None,
             "reply": result.reply,
         }
+
+    @fastapi_app.post("/agent")
+    async def agent_turn(body: AgentTurnIn) -> dict[str, Any]:
+        """Run one multi-turn agent step (reply / clarify / act / recall)."""
+        if state.agent is None:
+            raise HTTPException(status_code=503, detail="agent disabled")
+        result = await state.handle_agent_turn(
+            body.text,
+            conversation_id=body.conversation_id,
+            user_name=body.user_name,
+        )
+        turn = result.agent_turn
+        return {
+            "conversation_id": result.conversation_id,
+            "move": turn.move if turn else None,
+            "reply": result.reply,
+            "clarifying_question": turn.clarifying_question if turn else None,
+            "task": result.task.model_dump(mode="json") if result.task else None,
+            "recalled": [e.model_dump(mode="json") for e in (turn.recalled if turn else [])],
+        }
+
+    @fastapi_app.get("/conversations")
+    async def list_conversations(limit: int = 20) -> list[dict[str, Any]]:
+        convs = await state.store.list_conversations(limit=limit)
+        return [c.model_dump(mode="json") for c in convs]
+
+    @fastapi_app.get("/conversations/{conversation_id}")
+    async def get_conversation(conversation_id: str) -> dict[str, Any]:
+        conv = await state.store.load_conversation(conversation_id)
+        if conv is None:
+            raise HTTPException(status_code=404, detail="conversation not found")
+        return conv.model_dump(mode="json")
+
+    @fastapi_app.delete("/conversations/{conversation_id}")
+    async def delete_conversation(conversation_id: str) -> dict[str, Any]:
+        ok = await state.store.delete_conversation(conversation_id)
+        if not ok:
+            raise HTTPException(status_code=404, detail="conversation not found")
+        return {"conversation_id": conversation_id, "deleted": True}
+
+    @fastapi_app.get("/episodes")
+    async def list_episodes(
+        day: str | None = None,
+        start: str | None = None,
+        end: str | None = None,
+        days: int = 7,
+        q: str | None = None,
+    ) -> list[dict[str, Any]]:
+        if q:
+            eps = await state.episodes.search(q, days=days)
+        elif day:
+            eps = await state.episodes.get_day(day)
+        elif start and end:
+            eps = await state.episodes.get_range(start, end)
+        else:
+            eps = await state.episodes.recent(days=days)
+        return [e.model_dump(mode="json") for e in eps]
 
     @fastapi_app.post("/chat")
     async def chat(body: UtteranceIn) -> dict[str, Any]:

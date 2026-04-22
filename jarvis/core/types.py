@@ -83,6 +83,38 @@ class ChatTurn(BaseModel):
     ts: float = Field(default_factory=time.time)
 
 
+class Conversation(BaseModel):
+    """A multi-turn dialog with its own rolling history and pending state."""
+
+    conversation_id: str = Field(default_factory=lambda: "c_" + uuid.uuid4().hex[:12])
+    started_at: float = Field(default_factory=time.time)
+    last_active_at: float = Field(default_factory=time.time)
+    history: list[ChatTurn] = Field(default_factory=list)
+    # If set, the agent asked a question on the previous turn and is
+    # waiting for the user to answer before taking further action.
+    pending_question: str | None = None
+    user_name: str | None = None
+
+    def touch(self) -> None:
+        self.last_active_at = time.time()
+
+
+class Episode(BaseModel):
+    """One recorded interaction suitable for long-term recall.
+
+    Stored under ``data/memory/episodes/<YYYY-MM-DD>.json`` so "yesterday"
+    style queries can fetch a single file and scan it.
+    """
+
+    ts: float = Field(default_factory=time.time)
+    date: str  # YYYY-MM-DD (local day of ``ts``)
+    conversation_id: str
+    user: str
+    assistant: str
+    action: dict[str, Any] | None = None
+    summary: str | None = None
+
+
 class Intent(BaseModel):
     """Structured output of the intelligence layer.
 
