@@ -15,6 +15,8 @@ import os
 import platform
 import shutil
 import subprocess
+import urllib.parse
+import webbrowser
 from pathlib import Path
 from typing import Any
 
@@ -155,6 +157,46 @@ async def cmd_run_script(params: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_URL_SCHEMES = ("http://", "https://")
+
+
+async def cmd_open_url(params: dict[str, Any]) -> dict[str, Any]:
+    """Open a URL in the system's default browser.
+
+    Any URL shorthand resolution (e.g. "daily" → "https://dailymail.co.uk")
+    is handled by the caller / agent; this command only accepts fully-
+    qualified URLs starting with http(s).
+    """
+    url = str(params["url"]).strip()
+    if not url.startswith(_URL_SCHEMES):
+        raise ValueError(f"URL must start with http:// or https:// — got {url!r}")
+    # webbrowser.open is synchronous but quick; offload to avoid blocking the loop.
+    ok = await asyncio.to_thread(webbrowser.open, url, 2, True)
+    return {"url": url, "opened": bool(ok)}
+
+
+async def cmd_search_web(params: dict[str, Any]) -> dict[str, Any]:
+    """Open a web-search results page for ``query`` in the browser.
+
+    Uses DuckDuckGo by default (no API key, no tracker).  Acts as a
+    fallback for conversational requests where the agent doesn't know an
+    exact URL.
+    """
+    query = str(params["query"]).strip()
+    if not query:
+        raise ValueError("query must not be empty")
+    engine = str(params.get("engine", "duckduckgo")).lower()
+    engines = {
+        "duckduckgo": "https://duckduckgo.com/?q=",
+        "google": "https://www.google.com/search?q=",
+        "bing": "https://www.bing.com/search?q=",
+    }
+    base = engines.get(engine, engines["duckduckgo"])
+    url = base + urllib.parse.quote_plus(query)
+    ok = await asyncio.to_thread(webbrowser.open, url, 2, True)
+    return {"url": url, "query": query, "engine": engine, "opened": bool(ok)}
+
+
 async def cmd_system_info(_: dict[str, Any]) -> dict[str, Any]:
     return {
         "system": platform.system(),
@@ -223,6 +265,20 @@ def register_builtins(registry: CommandRegistry) -> None:
             PermissionTier.HIGH,
             ("script",),
             "Run a pre-registered script from preferences.allowed_scripts.",
+        ),
+        CommandSpec(
+            "open_url",
+            cmd_open_url,
+            PermissionTier.LOW,
+            ("url",),
+            "Open an http(s) URL in the default browser.",
+        ),
+        CommandSpec(
+            "search_web",
+            cmd_search_web,
+            PermissionTier.LOW,
+            ("query",),
+            "Open a DuckDuckGo/Google/Bing results page for a query.",
         ),
         CommandSpec(
             "system_info",

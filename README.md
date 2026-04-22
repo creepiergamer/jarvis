@@ -93,6 +93,11 @@ Endpoints:
 | GET    | `/health`                  | Status + allowed commands                 |
 | GET    | `/commands`                | Full command registry                     |
 | POST   | `/utterance`               | Interpret + execute (or chat on unknown)  |
+| POST   | `/agent`                   | One multi-turn agent step (reply / clarify / act / recall) |
+| GET    | `/conversations`           | List recent conversations                 |
+| GET    | `/conversations/{id}`      | Fetch a conversation transcript           |
+| DELETE | `/conversations/{id}`      | Delete a conversation                     |
+| GET    | `/episodes?day=YYYY-MM-DD` | Episodic memory (supports `?q=keyword`, `?days=N`, `?start&end`) |
 | POST   | `/chat`                    | Plain-text conversational reply (no execution) |
 | GET    | `/chat`                    | Recent chat history                       |
 | DELETE | `/chat`                    | Clear chat history                        |
@@ -118,6 +123,8 @@ Endpoints:
 | `list_dir`    | LOW    | —                          | Sandboxed to `$HOME`                            |
 | `search_file` | LOW    | `pattern`                  | Glob under a dir                                |
 | `run_script`  | HIGH   | `script`                   | Must be in `preferences.allowed_scripts`        |
+| `open_url`    | LOW    | `url`                      | Launches http(s) URL in default browser         |
+| `search_web`  | LOW    | `query`                    | Opens DuckDuckGo/Google/Bing results page       |
 | `system_info` | LOW    | —                          | OS/Python info                                  |
 
 Add your own by registering a `CommandSpec` on the registry — new actions are immediately usable by the brain and executor.
@@ -127,6 +134,39 @@ Add your own by registering a `CommandSpec` on the registry — new actions are 
 The brain tries a local LLM (Ollama) first, then falls back to a deterministic rule parser. Neither path can produce actions outside the registry — invalid plans are downgraded to `intent="unknown"` before they reach the executor.
 
 When an utterance is classified `unknown` (nothing to execute), JARVIS can optionally hold a **conversation** instead of saying "No executable steps". The `ChatService` calls Ollama with a persona prompt and a rolling window of recent exchanges, and renders the reply as plain text. Chat replies never trigger actions. Turn it off with `JARVIS_ENABLE_CHAT=0`.
+
+## Agent mode
+
+`jarvis repl` runs in agent mode by default when Ollama is reachable. The agent keeps a single `Conversation` alive for the session and, on each turn, picks one of four moves:
+
+| Move       | Effect                                                                          |
+| ---------- | ------------------------------------------------------------------------------- |
+| `reply`    | Plain natural-language response                                                 |
+| `clarify`  | Asks a follow-up question; the next turn answers it                             |
+| `act`      | Creates + runs a whitelisted task via the TaskEngine (same safety model)        |
+| `recall`   | Searches episodic memory (`data/memory/episodes/*.json`) and grounds the reply  |
+
+Example:
+
+```
+jarvis> i want to read the news
+jarvis: Sure. Which newspaper would you like?    ← clarify
+jarvis> daily
+jarvis: Opening The Daily now.                    ← act (open_url https://dailymail.co.uk)
+
+# next day, new process:
+jarvis> what did we do yesterday?
+jarvis: Yesterday you opened The Daily.           ← recall
+```
+
+Episodes are dated and auto-persisted under `data/memory/episodes/<YYYY-MM-DD>.json`, so "yesterday" / "last week" style questions work across restarts.
+
+**Safety is unchanged**: proposed actions are validated against the registry before execution, HIGH-tier steps still pause for `confirmed=true`, and anything the LLM invents that isn't in the whitelist falls back to a plain reply.
+
+Toggles:
+- `JARVIS_ENABLE_AGENT=0` — classic single-utterance mode only.
+- `--no-agent` to `jarvis repl` — same effect, for one session.
+- `JARVIS_USER_NAME=Rihan` — the agent will address you by name.
 
 Enable / disable Ollama via `JARVIS_USE_OLLAMA=1|0`. The rule parser alone is enough for structured usage; try:
 
@@ -150,6 +190,9 @@ Environment variables (all optional):
 | `JARVIS_USE_OLLAMA`        | `true`                           | Disable to force rule-parser-only         |
 | `JARVIS_ENABLE_CHAT`       | `true`                           | Reply conversationally when intent is unknown (requires Ollama) |
 | `JARVIS_CHAT_WINDOW`       | `10`                             | Number of recent exchanges kept in chat context |
+| `JARVIS_ENABLE_AGENT`      | `true`                           | Multi-turn agent mode (requires Ollama) |
+| `JARVIS_AGENT_RECALL_DAYS` | `30`                             | How far back agent searches episodic memory |
+| `JARVIS_USER_NAME`         | —                                | Addressed by the agent in replies ("Sir", etc.) |
 | `JARVIS_STEP_TIMEOUT_S`    | `30`                             | Per-step execution ceiling                |
 | `JARVIS_CONFIRM_THRESHOLD` | `0` (LOW)                        | Tiers above this require confirmation     |
 

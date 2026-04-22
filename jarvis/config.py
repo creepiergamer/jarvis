@@ -57,6 +57,16 @@ class Config:
     chat_window: int = field(
         default_factory=lambda: int(os.environ.get("JARVIS_CHAT_WINDOW", "10"))
     )
+    # Agent mode: the LLM can also drive multi-turn conversations that
+    # result in whitelisted actions, not just single-utterance classification.
+    # Requires Ollama.  Safety model is preserved end-to-end.
+    enable_agent: bool = field(default_factory=lambda: _env_bool("JARVIS_ENABLE_AGENT", True))
+    agent_recall_days: int = field(
+        default_factory=lambda: int(os.environ.get("JARVIS_AGENT_RECALL_DAYS", "30"))
+    )
+    user_name: str | None = field(
+        default_factory=lambda: os.environ.get("JARVIS_USER_NAME") or None
+    )
     # Global step execution timeout.  Individual commands may impose tighter limits.
     step_timeout_s: float = field(
         default_factory=lambda: float(os.environ.get("JARVIS_STEP_TIMEOUT_S", "30"))

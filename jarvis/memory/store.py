@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from jarvis.core.types import ChatTurn, Task
+from jarvis.core.types import ChatTurn, Conversation, Task
 
 
 class MemoryStore:
@@ -34,6 +34,7 @@ class MemoryStore:
         self._history_path = self.data_dir / "history.json"
         self._prefs_path = self.data_dir / "preferences.json"
         self._chat_path = self.data_dir / "chat.json"
+        self._conv_path = self.data_dir / "conversations.json"
 
     # ------------------------------------------------------------------ tasks
 
@@ -117,6 +118,43 @@ class MemoryStore:
     async def clear_chat(self) -> None:
         async with self._lock:
             self._atomic_write(self._chat_path, [])
+
+    # ---------------------------------------------------------- conversations
+
+    async def save_conversation(self, conv: Conversation) -> None:
+        async with self._lock:
+            convs = self._read_json(self._conv_path, default={})
+            convs[conv.conversation_id] = conv.model_dump(mode="json")
+            # Prune: keep the 200 most recent conversations.
+            if len(convs) > 200:
+                ordered = sorted(
+                    convs.values(), key=lambda c: c.get("last_active_at", 0), reverse=True
+                )
+                convs = {c["conversation_id"]: c for c in ordered[:200]}
+            self._atomic_write(self._conv_path, convs)
+
+    async def load_conversation(self, conversation_id: str) -> Conversation | None:
+        async with self._lock:
+            convs = self._read_json(self._conv_path, default={})
+        data = convs.get(conversation_id)
+        return Conversation.model_validate(data) if data else None
+
+    async def list_conversations(self, *, limit: int = 20) -> list[Conversation]:
+        async with self._lock:
+            convs = self._read_json(self._conv_path, default={})
+        ordered = sorted(
+            convs.values(), key=lambda c: c.get("last_active_at", 0), reverse=True
+        )
+        return [Conversation.model_validate(c) for c in ordered[:limit]]
+
+    async def delete_conversation(self, conversation_id: str) -> bool:
+        async with self._lock:
+            convs = self._read_json(self._conv_path, default={})
+            if conversation_id not in convs:
+                return False
+            del convs[conversation_id]
+            self._atomic_write(self._conv_path, convs)
+            return True
 
     # -------------------------------------------------------------- internals
 
