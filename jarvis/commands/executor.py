@@ -68,7 +68,7 @@ class CommandExecutor:
             value = await asyncio.wait_for(spec.fn(params), timeout=timeout)
             elapsed = time.perf_counter() - start
             return CommandResult(ok=True, value=value, elapsed_s=elapsed)
-        except TimeoutError:
+        except (TimeoutError, asyncio.TimeoutError):  # noqa: UP041 — 3.10 alias differs
             elapsed = time.perf_counter() - start
             return CommandResult(
                 ok=False,

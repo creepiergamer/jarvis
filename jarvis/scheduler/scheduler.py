@@ -112,7 +112,7 @@ class Scheduler:
                 _log.exception("Scheduler tick failed")
             try:
                 await asyncio.wait_for(self._stop.wait(), timeout=self.poll_interval_s)
-            except TimeoutError:
+            except (TimeoutError, asyncio.TimeoutError):  # noqa: UP041 — 3.10 alias differs
                 continue
 
     async def _dispatch(self, job: ScheduledJob) -> None:
