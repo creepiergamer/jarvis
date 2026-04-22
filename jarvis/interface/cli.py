@@ -11,20 +11,28 @@ import sys
 
 import typer
 from rich.console import Console
+from rich.panel import Panel
 from rich.table import Table
 
-from jarvis.core.app import JarvisApp, build_app
+from jarvis.core.app import JarvisApp, UtteranceResult, build_app
 
 console = Console()
 app = typer.Typer(help="JARVIS controlled-execution assistant.", no_args_is_help=False)
 
 
-def _print_intent_and_task(jarvis: JarvisApp, intent, task) -> None:
+def _render_result(jarvis: JarvisApp, result: UtteranceResult) -> None:
+    intent, task, reply = result.intent, result.task, result.reply
     console.print(f"[bold cyan]intent[/]: {intent.intent}")
-    if not task:
-        console.print("[yellow]No executable steps.[/]")
+    if task is not None:
+        _render_task(task)
         return
+    if reply:
+        console.print(Panel.fit(reply, title="jarvis", border_style="green"))
+        return
+    console.print("[yellow]No executable steps.[/]")
 
+
+def _render_task(task) -> None:
     table = Table(title=f"Task {task.task_id} — {task.status.value}")
     table.add_column("#", justify="right")
     table.add_column("action")
@@ -71,17 +79,20 @@ def repl() -> None:
             _cmd_resume(jarvis, text.removeprefix("confirm ").strip(), confirmed=True)
             continue
 
-        intent, task = asyncio.run(jarvis.handle_utterance(text))
-        _print_intent_and_task(jarvis, intent, task)
+        result = asyncio.run(jarvis.handle_utterance(text))
+        _render_result(jarvis, result)
 
 
 @app.command()
 def once(text: str) -> None:
     """Interpret and execute a single utterance, then exit."""
     jarvis = build_app()
-    intent, task = asyncio.run(jarvis.handle_utterance(text))
-    _print_intent_and_task(jarvis, intent, task)
-    if task is None or task.status.value not in {"completed"}:
+    result = asyncio.run(jarvis.handle_utterance(text))
+    _render_result(jarvis, result)
+    task = result.task
+    # Exit non-zero only for actionable intents that did NOT complete.
+    # Pure chat replies / unknown intents exit 0.
+    if task is not None and task.status.value != "completed":
         sys.exit(1)
 
 
@@ -138,7 +149,8 @@ def _cmd_resume(jarvis: JarvisApp, task_id: str, *, confirmed: bool = False) -> 
     if task is None:
         console.print(f"[red]task not found: {task_id}[/]")
         return
-    _print_intent_and_task(jarvis, type("I", (), {"intent": "resume"})(), task)
+    console.print("[bold cyan]intent[/]: resume")
+    _render_task(task)
 
 
 if __name__ == "__main__":

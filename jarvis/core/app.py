@@ -7,15 +7,24 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from jarvis.brain import IntelligenceLayer, OllamaClient, RuleBasedParser
+from jarvis.brain import ChatService, IntelligenceLayer, OllamaClient, RuleBasedParser
 from jarvis.commands import CommandExecutor
 from jarvis.commands.builtins import build_default_registry
 from jarvis.commands.registry import CommandRegistry
 from jarvis.config import CONFIG, Config
-from jarvis.core.types import Intent, Task
+from jarvis.core.types import ChatTurn, Intent, Task
 from jarvis.memory import MemoryStore
 from jarvis.scheduler import Scheduler
 from jarvis.tasks import TaskEngine
+
+
+@dataclass
+class UtteranceResult:
+    """Outcome of a single utterance through the full pipeline."""
+
+    intent: Intent
+    task: Task | None = None
+    reply: str | None = None
 
 
 @dataclass
@@ -29,19 +38,31 @@ class JarvisApp:
     brain: IntelligenceLayer
     engine: TaskEngine
     scheduler: Scheduler
+    chat: ChatService | None = None
 
-    async def handle_utterance(self, text: str, *, confirmed: bool = False) -> tuple[Intent, Task | None]:
-        """End-to-end: interpret ``text`` and run the resulting task.
+    async def handle_utterance(
+        self, text: str, *, confirmed: bool = False
+    ) -> UtteranceResult:
+        """End-to-end: interpret ``text``, run any resulting task, or chat.
 
-        Returns ``(intent, task)`` where ``task`` is ``None`` if the intent
-        was not executable.
+        - If the utterance maps to whitelisted action(s): the task is
+          created + executed and returned in ``task``.
+        - Otherwise, if chat is enabled and reachable, a plain-text
+          reply is generated in ``reply``.  Replies never execute.
         """
         intent = await self.brain.interpret(text)
         if intent.intent in {"single_step", "multi_step_task"} and intent.steps:
             task = await self.engine.create_from_intent(intent)
             task = await self.engine.run(task, confirmed=confirmed)
-            return intent, task
-        return intent, None
+            return UtteranceResult(intent=intent, task=task)
+
+        reply = None
+        if self.chat is not None and text.strip():
+            reply = await self.chat.reply(text)
+            if reply:
+                await self.store.append_chat(ChatTurn(role="user", content=text))
+                await self.store.append_chat(ChatTurn(role="assistant", content=reply))
+        return UtteranceResult(intent=intent, reply=reply)
 
 
 def build_app(config: Config | None = None) -> JarvisApp:
@@ -60,6 +81,7 @@ def build_app(config: Config | None = None) -> JarvisApp:
         else None
     )
     brain = IntelligenceLayer(registry, parser, ollama=ollama)
+    chat = ChatService(ollama, window=cfg.chat_window) if (ollama and cfg.enable_chat) else None
     engine = TaskEngine(executor, store)
     scheduler = Scheduler(engine)
     return JarvisApp(
@@ -70,4 +92,5 @@ def build_app(config: Config | None = None) -> JarvisApp:
         brain=brain,
         engine=engine,
         scheduler=scheduler,
+        chat=chat,
     )
