@@ -49,6 +49,14 @@ class Config:
     # the deterministic parser on failure.  Defaults to True so the system
     # "just works" with or without a local model.
     use_ollama: bool = field(default_factory=lambda: _env_bool("JARVIS_USE_OLLAMA", True))
+    # If True, when no executable intent is found the LLM is asked for a
+    # plain-text reply so JARVIS can hold a conversation.  Chat replies
+    # never trigger command execution — they are output-only.  Defaults
+    # to True so natural-language chat works whenever Ollama does.
+    enable_chat: bool = field(default_factory=lambda: _env_bool("JARVIS_ENABLE_CHAT", True))
+    chat_window: int = field(
+        default_factory=lambda: int(os.environ.get("JARVIS_CHAT_WINDOW", "10"))
+    )
     # Global step execution timeout.  Individual commands may impose tighter limits.
     step_timeout_s: float = field(
         default_factory=lambda: float(os.environ.get("JARVIS_STEP_TIMEOUT_S", "30"))

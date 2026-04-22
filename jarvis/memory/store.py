@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from jarvis.core.types import Task
+from jarvis.core.types import ChatTurn, Task
 
 
 class MemoryStore:
@@ -33,6 +33,7 @@ class MemoryStore:
         self._tasks_path = self.data_dir / "tasks.json"
         self._history_path = self.data_dir / "history.json"
         self._prefs_path = self.data_dir / "preferences.json"
+        self._chat_path = self.data_dir / "chat.json"
 
     # ------------------------------------------------------------------ tasks
 
@@ -95,6 +96,27 @@ class MemoryStore:
     async def all_prefs(self) -> dict[str, Any]:
         async with self._lock:
             return self._read_json(self._prefs_path, default={})
+
+    # --------------------------------------------------------------- chat log
+
+    async def append_chat(self, turn: ChatTurn) -> None:
+        """Append a single chat turn, keeping only the last 200."""
+        async with self._lock:
+            log = self._read_json(self._chat_path, default=[])
+            log.append(turn.model_dump(mode="json"))
+            if len(log) > 200:
+                log = log[-200:]
+            self._atomic_write(self._chat_path, log)
+
+    async def recent_chat(self, limit: int = 20) -> list[ChatTurn]:
+        async with self._lock:
+            log = self._read_json(self._chat_path, default=[])
+        tail = log[-limit:] if limit else log
+        return [ChatTurn.model_validate(d) for d in tail]
+
+    async def clear_chat(self) -> None:
+        async with self._lock:
+            self._atomic_write(self._chat_path, [])
 
     # -------------------------------------------------------------- internals
 

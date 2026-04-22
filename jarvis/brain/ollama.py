@@ -81,6 +81,45 @@ class OllamaClient:
         plan.setdefault("steps", [])
         return plan
 
+    async def chat(
+        self,
+        *,
+        system: str,
+        history: list[tuple[str, str]],
+        user: str,
+    ) -> str:
+        """Generate a free-form natural-language reply (no JSON schema).
+
+        ``history`` is a list of ``(role, content)`` tuples where role is
+        ``"user"`` or ``"assistant"``.  Raises :class:`OllamaError` on
+        transport / decode failure; otherwise returns the plain-text
+        response.
+        """
+        messages = [{"role": "system", "content": system}]
+        for role, content in history:
+            if role not in {"user", "assistant"} or not content:
+                continue
+            messages.append({"role": role, "content": content})
+        messages.append({"role": "user", "content": user})
+        payload = {
+            "model": self.model,
+            "messages": messages,
+            "stream": False,
+            "options": {"temperature": 0.7},
+        }
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout_s) as client:
+                resp = await client.post(f"{self.base_url}/api/chat", json=payload)
+                resp.raise_for_status()
+                body = resp.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise OllamaError(f"Ollama chat request failed: {exc}") from exc
+        message = body.get("message") or {}
+        content = message.get("content", "")
+        if not isinstance(content, str):
+            raise OllamaError(f"Ollama chat returned non-string content: {content!r}")
+        return content
+
     async def health(self) -> bool:
         try:
             async with httpx.AsyncClient(timeout=2.0) as client:

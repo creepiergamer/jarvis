@@ -75,6 +75,14 @@ class Task(BaseModel):
         self.updated_at = time.time()
 
 
+class ChatTurn(BaseModel):
+    """A single turn of conversational chat (not executable)."""
+
+    role: str  # "user" | "assistant"
+    content: str
+    ts: float = Field(default_factory=time.time)
+
+
 class Intent(BaseModel):
     """Structured output of the intelligence layer.
 

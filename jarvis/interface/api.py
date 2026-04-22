@@ -12,7 +12,7 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from jarvis.core.app import JarvisApp, build_app
-from jarvis.core.types import Task
+from jarvis.core.types import ChatTurn, Task
 from jarvis.scheduler import ScheduledJob
 
 
@@ -63,11 +63,36 @@ def create_app(app_state: JarvisApp | None = None) -> FastAPI:
 
     @fastapi_app.post("/utterance")
     async def handle_utterance(body: UtteranceIn) -> dict[str, Any]:
-        intent, task = await state.handle_utterance(body.text, confirmed=body.confirmed)
+        result = await state.handle_utterance(body.text, confirmed=body.confirmed)
         return {
-            "intent": intent.model_dump(mode="json"),
-            "task": task.model_dump(mode="json") if task else None,
+            "intent": result.intent.model_dump(mode="json"),
+            "task": result.task.model_dump(mode="json") if result.task else None,
+            "reply": result.reply,
         }
+
+    @fastapi_app.post("/chat")
+    async def chat(body: UtteranceIn) -> dict[str, Any]:
+        """Pure conversational endpoint — never triggers command execution."""
+        if state.chat is None:
+            raise HTTPException(status_code=503, detail="chat disabled")
+        reply = await state.chat.reply(body.text)
+        if reply is None:
+            raise HTTPException(status_code=502, detail="chat LLM unavailable")
+        await state.store.append_chat(ChatTurn(role="user", content=body.text))
+        await state.store.append_chat(ChatTurn(role="assistant", content=reply))
+        return {"reply": reply}
+
+    @fastapi_app.get("/chat")
+    async def chat_history(limit: int = 20) -> list[dict[str, Any]]:
+        turns = await state.store.recent_chat(limit=limit)
+        return [t.model_dump(mode="json") for t in turns]
+
+    @fastapi_app.delete("/chat")
+    async def chat_clear() -> dict[str, Any]:
+        await state.store.clear_chat()
+        if state.chat is not None:
+            state.chat.seed_history([])
+        return {"cleared": True}
 
     @fastapi_app.get("/tasks")
     async def list_tasks() -> list[dict[str, Any]]:

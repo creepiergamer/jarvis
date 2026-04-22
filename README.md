@@ -92,7 +92,10 @@ Endpoints:
 | ------ | -------------------------- | ----------------------------------------- |
 | GET    | `/health`                  | Status + allowed commands                 |
 | GET    | `/commands`                | Full command registry                     |
-| POST   | `/utterance`               | Interpret + execute                       |
+| POST   | `/utterance`               | Interpret + execute (or chat on unknown)  |
+| POST   | `/chat`                    | Plain-text conversational reply (no execution) |
+| GET    | `/chat`                    | Recent chat history                       |
+| DELETE | `/chat`                    | Clear chat history                        |
 | GET    | `/tasks`                   | List saved tasks                          |
 | GET    | `/tasks/{id}`              | Inspect task                              |
 | POST   | `/tasks/{id}/resume`       | Resume a paused task (`{ "confirmed": true }` for HIGH-tier steps) |
@@ -123,6 +126,8 @@ Add your own by registering a `CommandSpec` on the registry — new actions are 
 
 The brain tries a local LLM (Ollama) first, then falls back to a deterministic rule parser. Neither path can produce actions outside the registry — invalid plans are downgraded to `intent="unknown"` before they reach the executor.
 
+When an utterance is classified `unknown` (nothing to execute), JARVIS can optionally hold a **conversation** instead of saying "No executable steps". The `ChatService` calls Ollama with a persona prompt and a rolling window of recent exchanges, and renders the reply as plain text. Chat replies never trigger actions. Turn it off with `JARVIS_ENABLE_CHAT=0`.
+
 Enable / disable Ollama via `JARVIS_USE_OLLAMA=1|0`. The rule parser alone is enough for structured usage; try:
 
 ```
@@ -143,6 +148,8 @@ Environment variables (all optional):
 | `JARVIS_OLLAMA_MODEL`      | `phi3`                           | Model tag                                 |
 | `JARVIS_OLLAMA_TIMEOUT_S`  | `20`                             | LLM call timeout                          |
 | `JARVIS_USE_OLLAMA`        | `true`                           | Disable to force rule-parser-only         |
+| `JARVIS_ENABLE_CHAT`       | `true`                           | Reply conversationally when intent is unknown (requires Ollama) |
+| `JARVIS_CHAT_WINDOW`       | `10`                             | Number of recent exchanges kept in chat context |
 | `JARVIS_STEP_TIMEOUT_S`    | `30`                             | Per-step execution ceiling                |
 | `JARVIS_CONFIRM_THRESHOLD` | `0` (LOW)                        | Tiers above this require confirmation     |
 
