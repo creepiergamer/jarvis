@@ -1,0 +1,135 @@
+"""FastAPI front-end.
+
+Endpoints are intentionally minimal — they mirror the operations on
+:class:`JarvisApp` so the HTTP surface has no extra logic of its own.
+"""
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from typing import Any
+
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field
+
+from jarvis.core.app import JarvisApp, build_app
+from jarvis.core.types import Task
+from jarvis.scheduler import ScheduledJob
+
+
+class UtteranceIn(BaseModel):
+    text: str = Field(..., min_length=1)
+    confirmed: bool = False
+
+
+class ConfirmIn(BaseModel):
+    confirmed: bool = True
+
+
+class ScheduleIn(BaseModel):
+    task_id: str
+    execute_at: float
+    repeat: str = "once"
+
+
+def create_app(app_state: JarvisApp | None = None) -> FastAPI:
+    state = app_state or build_app()
+
+    @asynccontextmanager
+    async def lifespan(_fastapi: FastAPI):
+        await state.scheduler.start()
+        try:
+            yield
+        finally:
+            await state.scheduler.stop()
+
+    fastapi_app = FastAPI(title="JARVIS", version="0.1.0", lifespan=lifespan)
+    fastapi_app.state.jarvis = state
+
+    @fastapi_app.get("/health")
+    async def health() -> dict[str, Any]:
+        return {"status": "ok", "commands": state.registry.names()}
+
+    @fastapi_app.get("/commands")
+    async def list_commands() -> list[dict[str, Any]]:
+        return [
+            {
+                "name": c.name,
+                "permission": c.permission.name,
+                "required_params": list(c.required_params),
+                "description": c.description,
+            }
+            for c in state.registry.all()
+        ]
+
+    @fastapi_app.post("/utterance")
+    async def handle_utterance(body: UtteranceIn) -> dict[str, Any]:
+        intent, task = await state.handle_utterance(body.text, confirmed=body.confirmed)
+        return {
+            "intent": intent.model_dump(mode="json"),
+            "task": task.model_dump(mode="json") if task else None,
+        }
+
+    @fastapi_app.get("/tasks")
+    async def list_tasks() -> list[dict[str, Any]]:
+        tasks = await state.store.list_tasks()
+        return [t.model_dump(mode="json") for t in tasks]
+
+    @fastapi_app.get("/tasks/{task_id}")
+    async def get_task(task_id: str) -> dict[str, Any]:
+        task = await state.store.load_task(task_id)
+        if task is None:
+            raise HTTPException(status_code=404, detail="task not found")
+        return task.model_dump(mode="json")
+
+    @fastapi_app.post("/tasks/{task_id}/resume")
+    async def resume_task(task_id: str, body: ConfirmIn) -> dict[str, Any]:
+        task: Task | None = await state.engine.resume(task_id, confirmed=body.confirmed)
+        if task is None:
+            raise HTTPException(status_code=404, detail="task not found")
+        return task.model_dump(mode="json")
+
+    @fastapi_app.post("/tasks/{task_id}/cancel")
+    async def cancel_task(task_id: str) -> dict[str, Any]:
+        task = await state.engine.cancel(task_id)
+        if task is None:
+            raise HTTPException(status_code=404, detail="task not found")
+        return task.model_dump(mode="json")
+
+    @fastapi_app.get("/history")
+    async def history(limit: int = 50) -> list[dict[str, Any]]:
+        return await state.store.recent_history(limit=limit)
+
+    @fastapi_app.post("/schedule")
+    async def schedule(body: ScheduleIn) -> dict[str, Any]:
+        if body.repeat not in {"once", "hourly", "daily", "weekly"}:
+            raise HTTPException(status_code=400, detail="invalid repeat value")
+        task = await state.store.load_task(body.task_id)
+        if task is None:
+            raise HTTPException(status_code=404, detail="task not found")
+        job = ScheduledJob(
+            task_id=body.task_id, execute_at=body.execute_at, repeat=body.repeat  # type: ignore[arg-type]
+        )
+        state.scheduler.schedule(job)
+        return {"job_id": job.job_id, "execute_at": job.execute_at, "repeat": job.repeat}
+
+    @fastapi_app.get("/schedule")
+    async def list_schedule() -> list[dict[str, Any]]:
+        return [
+            {
+                "job_id": j.job_id,
+                "task_id": j.task_id,
+                "execute_at": j.execute_at,
+                "repeat": j.repeat,
+                "last_run_at": j.last_run_at,
+            }
+            for j in state.scheduler.list_jobs()
+        ]
+
+    @fastapi_app.delete("/schedule/{job_id}")
+    async def delete_schedule(job_id: str) -> dict[str, Any]:
+        ok = state.scheduler.cancel(job_id)
+        if not ok:
+            raise HTTPException(status_code=404, detail="job not found")
+        return {"job_id": job_id, "cancelled": True}
+
+    return fastapi_app
